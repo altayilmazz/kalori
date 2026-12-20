@@ -74,6 +74,14 @@
       <label>Kilo (kg)<input id="sW" type="number" inputmode="decimal" step="0.1"></label>
       <label class="chk"><input type="checkbox" id="sEx"> Sporla yakılanı hedefe ekle</label>
     </div>
+    <div class="box">
+      <label>Ses tanıma<select id="sVoice">
+        <option value="base">Telefonda model (önerilen, ~80 MB)</option>
+        <option value="small">Telefonda büyük model (daha doğru, ~250 MB, daha yavaş)</option>
+        <option value="ios">iPhone’un kendi tanıması</option>
+      </select></label>
+      <p class="note" id="sVoiceSt"></p>
+    </div>
     <details class="box">
       <summary>Hedefi hesapla</summary>
       <div class="row gap">

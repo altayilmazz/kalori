@@ -124,6 +124,9 @@ function renderSet() {
   if (a !== $('sTgt')) $('sTgt').value = S.profile.tgt;
   if (a !== $('sW')) $('sW').value = S.profile.w;
   $('sEx').checked = !!S.profile.exOn;
+  $('sVoice').value = voiceMode();
+  $('sVoiceSt').textContent = voiceMode() === 'ios' ? 'iPhone’un kendi tanıması: hızlı ama ana ekran uygulamasında güvenilir değil.'
+    : modelState === 'hazir' ? 'Ses modeli hazır, internetsiz çalışır.' : localStorage.getItem(modelKey()) ? 'Ses modeli indirilmiş.' : `İlk mikrofon basışında bir kez indirilir (~${MODELS[voiceMode()].mb} MB). Wi-Fi önerilir.`;
   const c = S.profile.calc || {};
   for (const [id, k] of [['cSex', 'sex'], ['cAge', 'age'], ['cH', 'h'], ['cAct', 'act'], ['cGoal', 'goal']]) if (c[k] != null && a !== $(id)) $(id).value = c[k];
   $('mine').innerHTML = myFoods().sort((x, y) => x.n.localeCompare(y.n, 'tr')).map(f => `<li><div class="n">${esc(f.n)}<small>${esc(f.u)}</small></div><b>${fmt(f.k)}</b><button class="x" data-dfood="${esc(f.id)}" aria-label="Sil">×</button></li>`).join('') || '<li><div class="n note">Yeni eklediğin yemekler burada görünür.</div></li>';
@@ -285,6 +288,133 @@ function restoreAfterReload() {
   if (!o.keep) hideT = setTimeout(closeSheet, 4000);
   sess = null;
 }
+// ---------- ses: telefonda çalışan model (Whisper) ----------
+const MODELS = { base: { id: 'Xenova/whisper-base', mb: 80 }, small: { id: 'Xenova/whisper-small', mb: 250 } };
+const voiceMode = () => S.profile.voice || 'base';
+let worker = null, modelState = 'yok', dl = { loaded: 0, total: 0 }, runId = 0, pending = {};
+const modelKey = () => 'kalori.model.' + voiceMode();
+function getWorker() {
+  if (worker) return worker;
+  worker = new Worker('whisper-worker.js', { type: 'module' });
+  worker.onmessage = e => {
+    const m = e.data;
+    if (m.type === 'progress') { dl = m; if (modelState === 'iniyor' && rc == null) progressText(); }
+    if (m.type === 'ready') {
+      const first = modelState === 'iniyor';
+      modelState = 'hazir';
+      try { localStorage.setItem(modelKey(), '1'); } catch (er) {}
+      if (first && rc == null) { $('live').textContent = 'Ses modeli hazır. Konuşmak için mikrofona bas.'; $('sheetBtns').hidden = false; $('undo').hidden = true; }
+      if (view === 'ayar') renderSet();
+    }
+    if (m.type === 'text' && pending[m.id]) { pending[m.id].res(m.text); delete pending[m.id]; }
+    if (m.type === 'error') {
+      if (pending[m.id]) { pending[m.id].rej(new Error(m.message)); delete pending[m.id]; }
+      else { modelState = 'hata'; $('live').textContent = 'Ses modeli yüklenemedi: ' + m.message; $('sheetBtns').hidden = false; $('undo').hidden = true; $('sheet').hidden = false; }
+    }
+  };
+  worker.onerror = e => { modelState = 'hata'; $('live').textContent = 'Ses modeli başlatılamadı: ' + (e.message || 'hata'); $('sheet').hidden = false; $('sheetBtns').hidden = false; };
+  return worker;
+}
+function loadModel() {
+  if (modelState === 'hazir' || modelState === 'iniyor' || modelState === 'yukleniyor') return;
+  modelState = localStorage.getItem(modelKey()) ? 'yukleniyor' : 'iniyor';
+  getWorker().postMessage({ type: 'load', model: MODELS[voiceMode()].id });
+}
+function progressText() {
+  const mb = x => Math.round(x / 1048576);
+  $('live').textContent = dl.total ? `Ses modeli indiriliyor: ${mb(dl.loaded)} / ${mb(dl.total)} MB (yalnızca ilk sefer)` : 'Ses modeli indiriliyor… (yalnızca ilk sefer)';
+}
+function transcribe(audio) {
+  const id = ++runId;
+  return new Promise((res, rej) => { pending[id] = { res, rej }; getWorker().postMessage({ type: 'run', id, model: MODELS[voiceMode()].id, audio }, [audio.buffer]); });
+}
+
+// Kayıt: konuşma bitince (1,5 sn sessizlik) kendiliğinden durur.
+let rc = null;
+async function startRecording() {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
+  const AC = window.AudioContext || window.webkitAudioContext;
+  const ctx = new AC();
+  await ctx.resume();
+  const src = ctx.createMediaStreamSource(stream);
+  const proc = ctx.createScriptProcessor(4096, 1, 1);
+  const st = { stream, ctx, src, proc, chunks: [], speech: false, t0: performance.now(), lastLoud: 0, floor: [], done: null };
+  st.done = new Promise(r => (st.resolve = r));
+  proc.onaudioprocess = ev => {
+    const d = ev.inputBuffer.getChannelData(0);
+    st.chunks.push(new Float32Array(d));
+    let sum = 0; for (let i = 0; i < d.length; i++) sum += d[i] * d[i];
+    const rms = Math.sqrt(sum / d.length), now = performance.now();
+    if (now - st.t0 < 500) { st.floor.push(rms); return; }
+    const floor = st.floor.length ? st.floor.reduce((a, b) => a + b, 0) / st.floor.length : 0.005;
+    if (rms > Math.max(0.015, floor * 3)) { st.speech = true; st.lastLoud = now; }
+    if ((st.speech && now - st.lastLoud > 1500) || (!st.speech && now - st.t0 > 8000) || now - st.t0 > 25000) stopRecording();
+  };
+  src.connect(proc);
+  proc.connect(ctx.destination);
+  rc = st;
+  return st;
+}
+function stopRecording() {
+  const st = rc; if (!st || st.stopped) return;
+  st.stopped = true; rc = null;
+  try { st.proc.disconnect(); st.src.disconnect(); } catch (e) {}
+  st.stream.getTracks().forEach(t => t.stop());
+  const rate = st.ctx.sampleRate;
+  st.ctx.close().catch(() => {});
+  let len = 0; for (const c of st.chunks) len += c.length;
+  const all = new Float32Array(len); let o = 0; for (const c of st.chunks) { all.set(c, o); o += c.length; }
+  // 16 kHz'e indir
+  const ratio = rate / 16000, out = new Float32Array(Math.floor(all.length / ratio));
+  for (let i = 0; i < out.length; i++) { const x = i * ratio, j = Math.floor(x), f = x - j; out[i] = all[j] * (1 - f) + (all[j + 1] || 0) * f; }
+  st.resolve({ audio: out, speech: st.speech });
+}
+const JUNK = /altyaz|abone ol|izlediğiniz için|teşekkürler\.?$|^\W*$/i;
+
+async function micModel() {
+  clearTimeout(hideT);
+  if (rc) { stopRecording(); return; }
+  if (busy) return;
+  $('added').innerHTML = ''; $('typeForm').hidden = true; $('sheet').hidden = false; $('sheetBtns').hidden = true;
+  if (!navigator.mediaDevices?.getUserMedia) return typeInstead('Bu tarayıcı mikrofona erişemiyor. Yazabilirsin:');
+  if (modelState === 'yok' || modelState === 'hata') {
+    if (!localStorage.getItem(modelKey())) {
+      modelState = 'yok';
+      loadModel();
+      progressText();
+      return; // indirme bitince "hazır" der
+    }
+    loadModel();
+  }
+  if (modelState === 'iniyor') { progressText(); return; }
+  let st;
+  try { st = await startRecording(); } catch (e) {
+    return typeInstead('Mikrofon açılamadı (' + (e.name || e.message) + '). Ayarlar > Safari > Mikrofon izni ver. Şimdilik yazabilirsin:');
+  }
+  $('mic').classList.add('rec');
+  $('live').textContent = 'Dinliyorum… Bitince sus ya da mikrofona bas.';
+  const { audio, speech } = await st.done;
+  $('mic').classList.remove('rec');
+  if (!speech || audio.length < 8000) { $('live').textContent = 'Bir şey duyamadım. Tekrar bas.'; $('sheetBtns').hidden = false; $('undo').hidden = true; return; }
+  busy = true;
+  $('live').textContent = modelState === 'hazir' ? 'Anlıyorum…' : 'Ses modeli açılıyor, ardından anlıyorum…';
+  try {
+    const text = await transcribe(audio);
+    busy = false;
+    if (!text || JUNK.test(text)) { $('live').textContent = 'Anlaşılmadı. Tekrar dene.'; $('sheetBtns').hidden = false; $('undo').hidden = true; return; }
+    const r = addFromText(text);
+    showResult(r);
+    $('live').textContent = '“' + text + '” · ' + $('live').textContent;
+  } catch (e) {
+    busy = false;
+    $('live').textContent = 'Çözülemedi: ' + e.message; $('sheetBtns').hidden = false; $('undo').hidden = true;
+  }
+}
+let busy = false;
+function onMic() { voiceMode() === 'ios' ? startListening() : micModel(); }
+// daha önce indirildiyse modeli arka planda hazırla
+if (voiceMode() !== 'ios' && localStorage.getItem(modelKey())) setTimeout(loadModel, 500);
+
 function typeInstead(msg) {
   $('live').textContent = msg;
   $('added').innerHTML = '';
@@ -296,7 +426,7 @@ function typeInstead(msg) {
 
 // ---------- olaylar ----------
 document.querySelectorAll('nav [data-v]').forEach(b => b.onclick = () => { closeSheet(); show(b.dataset.v); });
-$('mic').onclick = startListening;
+$('mic').onclick = onMic;
 $('ok').onclick = closeSheet;
 $('undo').onclick = () => {
   if (lastBatch) {
@@ -354,6 +484,7 @@ $('exForm').onsubmit = e => {
 $('sTgt').onchange = () => { const v = num($('sTgt').value); if (v >= 800) { S.profile.tgt = Math.round(v); save(); } render(); };
 $('sW').onchange = () => { const v = num($('sW').value); if (v > 30) { S.profile.w = v; save(); } };
 $('sEx').onchange = () => { S.profile.exOn = $('sEx').checked; save(); };
+$('sVoice').onchange = () => { S.profile.voice = $('sVoice').value; save(); if (worker) { worker.terminate(); worker = null; } modelState = 'yok'; renderSet(); };
 $('cGo').onclick = () => {
   const c = { sex: $('cSex').value, age: num($('cAge').value), h: num($('cH').value), act: num($('cAct').value), goal: num($('cGoal').value) };
   if (!c.age || !c.h) { $('cOut').textContent = 'Yaş ve boy gir.'; return; }
