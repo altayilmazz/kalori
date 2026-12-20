@@ -187,37 +187,22 @@ function closeSheet() { $('sheet').hidden = true; clearTimeout(hideT); }
 
 // ---------- ses ----------
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-// iPhone Safari'nin ses tanıması dengesiz: "sürekli" mod düzgün çalışmıyor, dinleme bitince sinyal gelmeyebiliyor.
-// Bu yüzden kısa dinlemeleri arka arkaya açıyoruz ve bitişe kendimiz karar veriyoruz (sessizlik ya da ikinci basış).
-let rec = null, sess = null;
+// iPhone Safari'nin ses tanıması dengesiz:
+// - "sürekli" mod düzgün çalışmıyor, dinleme bitince sinyal gelmeyebiliyor → bitişe uygulama karar verir.
+// - bir sayfa açılışında çoğu zaman yalnızca ilk dinleme çalışıyor → tek tanıyıcı kullanılır ve
+//   her dinlemeden sonra sayfa sessizce yenilenir (kayıtlar telefonda durduğu için hiçbir şey kaybolmaz).
+let recog = null, sess = null;
 const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
 const SILENCE_MS = 2000;
-function startListening() {
-  clearTimeout(hideT);
-  if (!SR) return typeInstead('Bu tarayıcıda ses tanıma yok. Yazabilirsin:');
-  if (sess && !sess.done) { finish(); return; } // ikinci basış: hemen bitir ve ekle
-  sess = { heard: '', base: '', err: '', start: Date.now(), last: 0, done: false, silenceT: null, maxT: null, opens: 0 };
-  $('mic').classList.add('rec');
-  $('live').textContent = 'Dinliyorum…';
-  $('added').innerHTML = '';
-  $('sheetBtns').hidden = true;
-  $('typeForm').hidden = true;
-  $('sheet').hidden = false;
-  sess.maxT = setTimeout(finish, 30000);
-  openRec(sess);
-}
-function openRec(S0) {
-  let r;
-  try { r = new SR(); } catch (e) { S0.err = 'baslatilamadi'; return finish(); }
-  rec = r;
-  S0.opens++;
+function getRecog() {
+  if (recog) return recog;
+  const r = new SR();
   r.lang = 'tr-TR';
   r.interimResults = true;
   r.continuous = false;
   r.maxAlternatives = 1;
-  S0.base = S0.heard;
   r.onresult = e => {
-    if (S0.done || rec !== r) return;
+    const S0 = sess; if (!S0 || S0.done) return;
     let txt = '';
     for (let i = 0; i < e.results.length; i++) txt += e.results[i][0].transcript + ' ';
     S0.heard = (S0.base + ' ' + txt).replace(/\s+/g, ' ').trim();
@@ -226,19 +211,38 @@ function openRec(S0) {
     clearTimeout(S0.silenceT);
     S0.silenceT = setTimeout(() => { if (sess === S0) finish(); }, SILENCE_MS);
   };
-  r.onerror = e => { if (rec === r) S0.err = e.error || 'bilinmiyor'; };
+  r.onerror = e => { if (sess && !sess.done) sess.err = e.error || 'bilinmiyor'; };
   r.onend = () => {
-    if (S0.done || rec !== r) return;
+    const S0 = sess; if (!S0 || S0.done) return;
     const elapsed = Date.now() - S0.start;
     const blocked = S0.err === 'not-allowed' || S0.err === 'service-not-allowed' || S0.err === 'audio-capture';
-    // konuşma sürüyor olabilir ya da henüz başlamadı: yeniden dinle
     if (!blocked && elapsed < 25000 && S0.opens < 25 && (!S0.heard ? elapsed < 12000 : Date.now() - S0.last < SILENCE_MS)) {
-      setTimeout(() => { if (!S0.done) openRec(S0); }, 150);
+      setTimeout(() => { if (!S0.done) listenOnce(S0); }, 150);
       return;
     }
     finish();
   };
-  try { r.start(); } catch (e) { S0.err = e.name || 'baslatilamadi'; finish(); }
+  return (recog = r);
+}
+function startListening() {
+  clearTimeout(hideT);
+  if (!SR) return typeInstead('Bu tarayıcıda ses tanıma yok. Yazabilirsin:');
+  if (sess && !sess.done) { finish(); return; } // ikinci basış: hemen bitir ve ekle
+  if (sess && sess.done) { reloadSoon(); return; } // bu açılışta zaten dinlendi: tazele
+  sess = { heard: '', base: '', err: '', start: Date.now(), last: 0, done: false, silenceT: null, maxT: null, opens: 0 };
+  $('mic').classList.add('rec');
+  $('live').textContent = 'Dinliyorum…';
+  $('added').innerHTML = '';
+  $('sheetBtns').hidden = true;
+  $('typeForm').hidden = true;
+  $('sheet').hidden = false;
+  sess.maxT = setTimeout(finish, 30000);
+  listenOnce(sess);
+}
+function listenOnce(S0) {
+  S0.opens++;
+  S0.base = S0.heard;
+  try { getRecog().start(); } catch (e) { S0.err = e.name || 'baslatilamadi'; finish(); }
 }
 function finish() {
   const S0 = sess;
@@ -246,18 +250,40 @@ function finish() {
   S0.done = true;
   clearTimeout(S0.silenceT); clearTimeout(S0.maxT);
   $('mic').classList.remove('rec');
-  const r = rec; rec = null;
-  try { r && r.abort(); } catch (e) {}
-  if (S0.heard) return showResult(addFromText(S0.heard));
+  try { recog && recog.stop(); } catch (e) {}
+  if (S0.heard) { showResult(addFromText(S0.heard)); reloadSoon(); return; }
   const err = S0.err;
   if (err === 'not-allowed' || err === 'service-not-allowed') {
     return typeInstead(standalone
       ? 'iPhone, ana ekran uygulamasında ses tanımaya izin vermedi (kod: ' + err + '). Safari sekmesinde dene. Şimdilik yazabilirsin:'
       : 'Mikrofon ya da konuşma tanıma izni yok (kod: ' + err + '). Ayarlar > Safari > Mikrofon: İzin ver; Ayarlar > Genel > Klavye > Dikte: Açık. Şimdilik yazabilirsin:');
   }
-  $('live').textContent = 'Bir şey duyamadım (kod: ' + (err || 'sonuç yok') + ', ' + S0.opens + ' deneme).';
+  $('live').textContent = 'Bir şey duyamadım (kod: ' + (err || 'sonuç yok') + ', ' + S0.opens + ' deneme). Tekrar bas.';
   $('added').innerHTML = '';
   $('sheetBtns').hidden = false; $('undo').hidden = true;
+  reloadSoon();
+}
+// Sonuç penceresini koruyarak sayfayı yenile; bir sonraki dinleme temiz başlar.
+function reloadSoon() {
+  try {
+    sessionStorage.setItem('kalori.after', JSON.stringify({
+      view, date, lastBatch, live: $('live').textContent, added: $('added').innerHTML,
+      undo: !$('undo').hidden, keep: !!$('added').querySelector('.no'), at: Date.now(),
+    }));
+  } catch (e) {}
+  setTimeout(() => location.reload(), 400);
+}
+function restoreAfterReload() {
+  let o = null;
+  try { o = JSON.parse(sessionStorage.getItem('kalori.after') || 'null'); sessionStorage.removeItem('kalori.after'); } catch (e) {}
+  if (!o || Date.now() - o.at > 60000) return;
+  view = o.view || 'gun'; date = o.date || today(); lastBatch = o.lastBatch || null;
+  show(view);
+  $('live').textContent = o.live; $('added').innerHTML = o.added;
+  $('undo').hidden = !o.undo || !lastBatch;
+  $('sheetBtns').hidden = false; $('typeForm').hidden = true; $('sheet').hidden = false;
+  if (!o.keep) hideT = setTimeout(closeSheet, 4000);
+  sess = null;
 }
 function typeInstead(msg) {
   $('live').textContent = msg;
@@ -363,3 +389,4 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) tick
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 render();
+restoreAfterReload();
