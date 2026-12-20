@@ -1,0 +1,330 @@
+import { FOODS, EXERCISES, exById } from './foods.js';
+import { splitText, resolveSegment, norm } from './parser.js';
+
+// ---------- yardımcılar ----------
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const fmt = n => Math.round(n || 0).toLocaleString('tr-TR');
+const fmt1 = n => (Math.round((n || 0) * 10) / 10).toLocaleString('tr-TR');
+const pad = n => String(n).padStart(2, '0');
+const dkey = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const dparse = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
+const addDays = (k, n) => { const d = dparse(k); d.setDate(d.getDate() + n); return dkey(d); };
+const today = () => dkey(new Date());
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const DAYN = ['Paz', 'Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt'], MON = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'];
+const dshort = k => { const d = dparse(k); return `${DAYN[d.getDay()]} ${d.getDate()} ${MON[d.getMonth()]}`; };
+const dlabel = k => (k === today() ? 'Bugün' : k === addDays(today(), -1) ? 'Dün' : dshort(k));
+const num = v => { const n = parseFloat(String(v).replace(',', '.')); return isFinite(n) ? n : 0; };
+
+// ---------- veri (bu cihazda saklanır) ----------
+const KEY = 'kalori.v1';
+let S = { profile: { tgt: 1700, w: 80, exOn: true }, days: {}, foods: {} };
+try { const o = JSON.parse(localStorage.getItem(KEY) || 'null'); if (o) S = { ...S, ...o, profile: { ...S.profile, ...o.profile } }; } catch (e) {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
+navigator.storage?.persist?.().catch(() => {});
+
+const day = k => S.days[k] || { items: [], ex: [] };
+function putDay(k, d) {
+  if (d.items.length || d.ex.length) S.days[k] = { ...d, tgt: k === today() || !d.tgt ? S.profile.tgt : d.tgt };
+  else delete S.days[k];
+  save();
+}
+const myFoods = () => Object.values(S.foods).map(f => ({ ...f, mine: true }));
+const allFoods = () => [...myFoods(), ...FOODS];
+
+function totals(k) {
+  const d = day(k);
+  const eat = d.items.reduce((a, i) => a + i.k * i.q, 0);
+  const ex = d.ex.reduce((a, e) => a + e.kcal, 0);
+  const tgt = k === today() || !d.tgt ? S.profile.tgt : d.tgt;
+  return { eat, ex, tgt, net: eat - (S.profile.exOn ? ex : 0), has: d.items.length > 0 };
+}
+function status(t) {
+  if (!t.has) return 'bos';
+  if (t.net > t.tgt) return 'gecti';
+  if (t.net >= t.tgt * 0.9) return 'sinir';
+  return 'alti';
+}
+const LABEL = { bos: 'Kayıt yok', alti: 'Altında', sinir: 'Sınırda', gecti: 'Geçti' };
+const COLOR = { bos: 'var(--none)', alti: 'var(--ok)', sinir: 'var(--mid)', gecti: 'var(--bad)' };
+
+// ---------- ekranlar ----------
+let view = 'gun', date = today();
+
+function render() {
+  const titles = { gecmis: 'Geçmiş', ekle: 'Ekle', ayar: 'Ayarlar' };
+  $('dlabel').textContent = view === 'gun' ? dlabel(date) : titles[view];
+  $('next').disabled = date >= today();
+  $('prev').style.visibility = $('next').style.visibility = view === 'gun' ? '' : 'hidden';
+  if (view === 'gun') renderDay();
+  if (view === 'gecmis') renderHist();
+  if (view === 'ekle') renderSearch();
+  if (view === 'ayar') renderSet();
+}
+
+function renderDay() {
+  const t = totals(date), st = status(t), d = day(date);
+  $('eat').textContent = fmt(t.net);
+  $('tgt').textContent = '/ ' + fmt(t.tgt);
+  const C = 2 * Math.PI * 52, pct = Math.max(0, Math.min(1, t.net / t.tgt));
+  $('arc').style.strokeDasharray = `${(pct * C).toFixed(1)} ${C}`;
+  $('arc').style.opacity = pct > 0 ? 1 : 0;
+  $('arc').style.stroke = COLOR[st === 'bos' ? 'alti' : st];
+  $('chip').className = 'chip ' + st;
+  $('chip').textContent = LABEL[st];
+  const left = t.tgt - t.net;
+  $('kalan').textContent = t.has ? (left >= 0 ? `${fmt(left)} kcal kaldı` : `${fmt(-left)} kcal fazla`) : '';
+  $('list').innerHTML = [
+    ...d.items.map(i => `<li><div class="n">${esc(i.n)}<small>${i.q === 1 ? esc(i.u) : fmt1(i.q) + ' × ' + esc(i.u)}</small></div><b>${fmt(i.k * i.q)}</b><button class="x" data-del="${esc(i.id)}" aria-label="Sil">×</button></li>`),
+    ...d.ex.map(e => `<li class="ex"><div class="n">${esc(e.n)}<small>${e.min ? fmt(e.min) + ' dk' : 'spor'}</small></div><b>−${fmt(e.kcal)}</b><button class="x" data-dex="${esc(e.id)}" aria-label="Sil">×</button></li>`),
+  ].join('');
+  $('empty').hidden = d.items.length + d.ex.length > 0;
+}
+
+function renderHist() {
+  const T = today();
+  const keys = Object.keys(S.days).filter(k => k < T && S.days[k].items.length).sort();
+  let bal = 0, eatSum = 0;
+  for (const k of keys) { const t = totals(k); bal += t.tgt - t.net; eatSum += t.net; }
+  const tt = totals(T);
+  $('total').innerHTML = keys.length ? `
+    <span>${bal >= 0 ? 'Toplam kalori açığı' : 'Toplam fazla kalori'}</span>
+    <b>${fmt(Math.abs(bal))} kcal</b>
+    <span>≈ ${fmt1(Math.abs(bal) / 7700)} kg ${bal >= 0 ? 'yağ kaybı' : 'fazla'}</span>
+    <div class="row">${keys.length} gün · ortalama ${fmt(eatSum / keys.length)} kcal/gün${tt.has ? ` · bugünle birlikte ${(bal + tt.tgt - tt.net) >= 0 ? '−' : '+'}${fmt(Math.abs(bal + tt.tgt - tt.net))}` : ''}</div>`
+    : `<span>Toplam kalori dengesi</span><b>–</b><span>Gün bittikçe burada birikir.</span>`;
+  const all = Object.keys(S.days).filter(k => S.days[k].items.length).sort().reverse();
+  $('days').innerHTML = all.map(k => {
+    const t = totals(k), st = status(t), df = t.net - t.tgt;
+    return `<li><button data-go="${k}"><span class="d">${esc(dlabel(k))}</span><span class="bar"><i style="width:${Math.min(100, t.net / t.tgt * 100).toFixed(0)}%;background:${COLOR[st]}"></i></span><span class="df ${df > 0 ? 'plus' : 'minus'}">${df > 0 ? '+' : '−'}${fmt(Math.abs(df))}</span><span class="e">${fmt(t.net)} / ${fmt(t.tgt)}</span></button></li>`;
+  }).join('') || '<p class="empty">Henüz kayıt yok.</p>';
+}
+
+let results = [], openIdx = -1, openQty = 1;
+function renderSearch() {
+  const q = norm($('q').value.trim());
+  if (q) {
+    const ws = q.split(/\s+/);
+    results = allFoods().filter(f => { const n = norm(f.n + ' ' + f.u + ' ' + f.a.join(' ')); return ws.every(w => n.includes(w)); })
+      .sort((a, b) => norm(b.n).startsWith(q) - norm(a.n).startsWith(q)).slice(0, 40);
+  } else {
+    const cnt = {};
+    for (const k in S.days) for (const i of S.days[k].items) (cnt[i.n + '|' + i.u] ||= { n: i.n, u: i.u, k: i.k, p: i.p, a: [], c: 0 }).c++;
+    results = Object.values(cnt).sort((a, b) => b.c - a.c).slice(0, 12);
+  }
+  $('res').innerHTML = results.map((f, i) => i === openIdx
+    ? `<li><div class="n">${esc(f.n)}<small>${esc(f.u)} · ${fmt(f.k * openQty)} kcal</small></div><div class="qty"><button data-q="-1" aria-label="Azalt">−</button><span>${fmt1(openQty)}</span><button data-q="1" aria-label="Arttır">+</button></div><button class="btn sm" data-add="${i}">Ekle</button></li>`
+    : `<li data-open="${i}"><div class="n">${esc(f.n)}<small>${esc(f.u)}</small></div><b>${fmt(f.k)}</b></li>`).join('')
+    || (q ? '<li><div class="n">Bulunamadı</div></li>' : '');
+}
+
+function renderSet() {
+  const a = document.activeElement;
+  if (a !== $('sTgt')) $('sTgt').value = S.profile.tgt;
+  if (a !== $('sW')) $('sW').value = S.profile.w;
+  $('sEx').checked = !!S.profile.exOn;
+  const c = S.profile.calc || {};
+  for (const [id, k] of [['cSex', 'sex'], ['cAge', 'age'], ['cH', 'h'], ['cAct', 'act'], ['cGoal', 'goal']]) if (c[k] != null && a !== $(id)) $(id).value = c[k];
+  $('mine').innerHTML = myFoods().sort((x, y) => x.n.localeCompare(y.n, 'tr')).map(f => `<li><div class="n">${esc(f.n)}<small>${esc(f.u)}</small></div><b>${fmt(f.k)}</b><button class="x" data-dfood="${esc(f.id)}" aria-label="Sil">×</button></li>`).join('') || '<li><div class="n note">Yeni eklediğin yemekler burada görünür.</div></li>';
+}
+
+function show(v) {
+  view = v;
+  for (const s of ['gun', 'gecmis', 'ekle', 'ayar']) $('v-' + s).hidden = s !== v;
+  document.querySelectorAll('nav [data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+  window.scrollTo(0, 0);
+  render();
+}
+
+// ---------- ekleme ----------
+let lastBatch = null;
+function addFromText(text) {
+  const { dayOffset, segments } = splitText(text, 'ogl');
+  const target = dayOffset ? addDays(today(), dayOffset) : today();
+  const foods = allFoods();
+  const items = [], exs = [], missing = [];
+  for (const seg of segments) {
+    if (seg.ex) {
+      const e = exById(seg.ex);
+      const kcal = seg.kcal || (e.met && seg.minutes ? e.met * S.profile.w * seg.minutes / 60 : 0);
+      if (kcal > 0) exs.push({ id: uid(), n: e.n, min: seg.minutes || 0, kcal: Math.round(kcal) });
+      else missing.push(seg.text + ' (süre yok)');
+      continue;
+    }
+    for (const it of resolveSegment(seg, foods, {})) {
+      if (!it.food) { missing.push(it.spoken || it.words.join(' ')); continue; }
+      items.push({ id: uid(), n: it.food.n, u: it.food.u, k: it.food.k, p: it.food.p || 0, q: it.q, t: Date.now() });
+    }
+  }
+  if (items.length || exs.length) {
+    const d = day(target);
+    putDay(target, { ...d, items: [...d.items, ...items], ex: [...d.ex, ...exs] });
+    lastBatch = { date: target, ids: [...items, ...exs].map(x => x.id) };
+    date = target;
+    if (view !== 'gun') show('gun'); else render();
+  } else lastBatch = null;
+  return { items, exs, missing, target };
+}
+
+function showResult(r) {
+  const lines = [
+    ...r.items.map(i => `<li><span>${esc(i.n)}${i.q !== 1 ? ' × ' + fmt1(i.q) : ''}</span><b>${fmt(i.k * i.q)}</b></li>`),
+    ...r.exs.map(e => `<li><span>${esc(e.n)}</span><b>−${fmt(e.kcal)}</b></li>`),
+    ...r.missing.map(m => `<li class="no"><span>Bulunamadı: ${esc(m)}</span></li>`),
+  ];
+  $('live').textContent = r.items.length || r.exs.length ? (r.target === today() ? 'Eklendi' : dlabel(r.target) + ' için eklendi') : 'Anlaşılmadı';
+  $('added').innerHTML = lines.join('');
+  $('undo').hidden = !lastBatch;
+  $('sheetBtns').hidden = false;
+  $('typeForm').hidden = true;
+  $('sheet').hidden = false;
+  clearTimeout(hideT);
+  if (!r.missing.length) hideT = setTimeout(closeSheet, 5000);
+}
+let hideT;
+function closeSheet() { $('sheet').hidden = true; clearTimeout(hideT); }
+
+// ---------- ses ----------
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, heard = '';
+function startListening() {
+  clearTimeout(hideT);
+  if (!SR) return typeInstead('Bu tarayıcıda ses tanıma yok. Yazabilirsin:');
+  if (rec) { rec.stop(); return; }
+  heard = '';
+  rec = new SR();
+  rec.lang = 'tr-TR';
+  rec.interimResults = true;
+  rec.continuous = false;
+  rec.maxAlternatives = 1;
+  $('mic').classList.add('rec');
+  $('live').textContent = 'Dinliyorum…';
+  $('added').innerHTML = '';
+  $('sheetBtns').hidden = true;
+  $('typeForm').hidden = true;
+  $('sheet').hidden = false;
+  rec.onresult = e => {
+    let fin = '', tmp = '';
+    for (let i = 0; i < e.results.length; i++) (e.results[i].isFinal ? (fin += e.results[i][0].transcript + ' ') : (tmp += e.results[i][0].transcript));
+    heard = (fin + tmp).trim();
+    $('live').textContent = heard || 'Dinliyorum…';
+  };
+  let err = '';
+  rec.onerror = e => { err = e.error; };
+  rec.onend = () => {
+    $('mic').classList.remove('rec');
+    rec = null;
+    if (heard) return showResult(addFromText(heard));
+    if (err === 'not-allowed' || err === 'service-not-allowed') return typeInstead('Mikrofon izni yok. Ayarlar > Safari > Mikrofon ve Ayarlar > Siri > Dikte açık olmalı. Şimdilik yazabilirsin:');
+    if (err && err !== 'no-speech' && err !== 'aborted') return typeInstead('Ses tanıma çalışmadı (' + err + '). Yazabilirsin:');
+    $('live').textContent = 'Bir şey duyamadım.';
+    $('sheetBtns').hidden = false; $('undo').hidden = true;
+    hideT = setTimeout(closeSheet, 2500);
+  };
+  try { rec.start(); } catch (e) { rec = null; $('mic').classList.remove('rec'); typeInstead('Ses tanıma başlatılamadı. Yazabilirsin:'); }
+}
+function typeInstead(msg) {
+  $('live').textContent = msg;
+  $('added').innerHTML = '';
+  $('sheetBtns').hidden = true;
+  $('typeForm').hidden = false;
+  $('sheet').hidden = false;
+  $('typeIn').focus();
+}
+
+// ---------- olaylar ----------
+document.querySelectorAll('nav [data-v]').forEach(b => b.onclick = () => { closeSheet(); show(b.dataset.v); });
+$('mic').onclick = startListening;
+$('ok').onclick = closeSheet;
+$('undo').onclick = () => {
+  if (lastBatch) {
+    const d = day(lastBatch.date);
+    putDay(lastBatch.date, { ...d, items: d.items.filter(i => !lastBatch.ids.includes(i.id)), ex: d.ex.filter(e => !lastBatch.ids.includes(e.id)) });
+    lastBatch = null; render();
+  }
+  closeSheet();
+};
+$('typeForm').onsubmit = e => { e.preventDefault(); const t = $('typeIn').value.trim(); if (t) { $('typeIn').value = ''; showResult(addFromText(t)); } };
+$('prev').onclick = () => { date = addDays(date, -1); render(); };
+$('next').onclick = () => { if (date < today()) { date = addDays(date, 1); render(); } };
+$('list').onclick = e => {
+  const a = e.target.closest('[data-del]'), b = e.target.closest('[data-dex]');
+  const d = day(date);
+  if (a) putDay(date, { ...d, items: d.items.filter(i => i.id !== a.dataset.del) });
+  if (b) putDay(date, { ...d, ex: d.ex.filter(x => x.id !== b.dataset.dex) });
+  if (a || b) render();
+};
+$('days').onclick = e => { const b = e.target.closest('[data-go]'); if (b) { date = b.dataset.go; show('gun'); } };
+$('q').oninput = () => { openIdx = -1; renderSearch(); };
+$('res').onclick = e => {
+  const o = e.target.closest('[data-open]'), q = e.target.closest('[data-q]'), ad = e.target.closest('[data-add]');
+  if (o) { openIdx = +o.dataset.open; openQty = 1; }
+  if (q) openQty = Math.max(0.5, openQty + 0.5 * +q.dataset.q);
+  if (ad) {
+    const f = results[+ad.dataset.add], d = day(date);
+    putDay(date, { ...d, items: [...d.items, { id: uid(), n: f.n, u: f.u, k: f.k, p: f.p || 0, q: openQty, t: Date.now() }] });
+    openIdx = -1; $('q').value = '';
+    show('gun'); return;
+  }
+  renderSearch();
+};
+$('newFoodBtn').onclick = () => { $('newFood').hidden = !$('newFood').hidden; $('exForm').hidden = true; if (!$('newFood').hidden) { $('nfN').value = $('q').value.trim(); $('nfN').focus(); } };
+$('exBtn').onclick = () => { $('exForm').hidden = !$('exForm').hidden; $('newFood').hidden = true; };
+$('newFood').onsubmit = e => {
+  e.preventDefault();
+  const id = 'c' + uid();
+  S.foods[id] = { id, n: $('nfN').value.trim(), u: $('nfU').value.trim() || '1 porsiyon', k: num($('nfK').value), p: num($('nfP').value), g: null, a: [] };
+  save();
+  for (const i of ['nfN', 'nfU', 'nfK', 'nfP']) $(i).value = '';
+  $('newFood').hidden = true; $('q').value = S.foods[id].n; renderSearch();
+};
+$('exT').innerHTML = EXERCISES.map(x => `<option value="${x.id}">${esc(x.n)}</option>`).join('');
+$('exForm').onsubmit = e => {
+  e.preventDefault();
+  const x = exById($('exT').value), m = num($('exM').value);
+  const kcal = num($('exK').value) || (x.met * S.profile.w * m / 60);
+  if (!(kcal > 0)) return;
+  const d = day(date);
+  putDay(date, { ...d, ex: [...d.ex, { id: uid(), n: x.n, min: m, kcal: Math.round(kcal) }] });
+  $('exM').value = ''; $('exK').value = ''; $('exForm').hidden = true;
+  show('gun');
+};
+$('sTgt').onchange = () => { const v = num($('sTgt').value); if (v >= 800) { S.profile.tgt = Math.round(v); save(); } render(); };
+$('sW').onchange = () => { const v = num($('sW').value); if (v > 30) { S.profile.w = v; save(); } };
+$('sEx').onchange = () => { S.profile.exOn = $('sEx').checked; save(); };
+$('cGo').onclick = () => {
+  const c = { sex: $('cSex').value, age: num($('cAge').value), h: num($('cH').value), act: num($('cAct').value), goal: num($('cGoal').value) };
+  if (!c.age || !c.h) { $('cOut').textContent = 'Yaş ve boy gir.'; return; }
+  const bmr = 10 * S.profile.w + 6.25 * c.h - 5 * c.age + (c.sex === 'f' ? -161 : 5);
+  const tgt = Math.max(c.sex === 'f' ? 1200 : 1500, Math.round((bmr * c.act + c.goal) / 10) * 10);
+  S.profile = { ...S.profile, calc: c, tgt }; save();
+  $('cOut').textContent = `Günlük harcama ≈ ${fmt(bmr * c.act)} kcal. Hedef ${fmt(tgt)} kcal yapıldı.`;
+  render();
+};
+$('mine').onclick = e => { const b = e.target.closest('[data-dfood]'); if (b) { delete S.foods[b.dataset.dfood]; save(); render(); } };
+$('bak').onclick = () => {
+  const blob = new Blob([JSON.stringify(S, null, 1)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = `kalori-yedek-${today()}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+};
+$('imp').onchange = async () => {
+  const f = $('imp').files[0]; if (!f) return;
+  try {
+    const o = JSON.parse(await f.text());
+    if (!o.days) throw 0;
+    S = { ...S, ...o, profile: { ...S.profile, ...o.profile } }; save(); render();
+    alert('Yedek yüklendi.');
+  } catch (e) { alert('Bu dosya okunamadı.'); }
+  $('imp').value = '';
+};
+
+// gece yarısı geçince bugüne geç; uygulamaya dönünce yenile
+let lastToday = today();
+const tick = () => { const t = today(); if (t !== lastToday) { if (date === lastToday) date = t; lastToday = t; } render(); };
+setInterval(tick, 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
+
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+render();

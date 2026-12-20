@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kalori</title>
+<meta name="theme-color" content="#2b1838">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Kalori">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <button class="nav" id="prev" aria-label="Önceki gün">‹</button>
+  <b id="dlabel">Bugün</b>
+  <button class="nav" id="next" aria-label="Sonraki gün">›</button>
+</header>
+
+<main>
+  <section id="v-gun">
+    <div class="sum">
+      <div class="ring">
+        <svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="52" class="tr"/><circle id="arc" cx="60" cy="60" r="52" class="arc"/></svg>
+        <div class="mid"><b id="eat">0</b><span id="tgt">/ 1.700</span></div>
+      </div>
+      <span class="chip" id="chip">Kayıt yok</span>
+      <div class="kalan" id="kalan"></div>
+    </div>
+    <ul class="list" id="list"></ul>
+    <p class="empty" id="empty">Alttaki mikrofona bas ve ne yediğini söyle.</p>
+  </section>
+
+  <section id="v-gecmis" hidden>
+    <div class="total" id="total"></div>
+    <ul class="days" id="days"></ul>
+  </section>
+
+  <section id="v-ekle" hidden>
+    <input type="search" id="q" placeholder="Yemek ara" autocomplete="off" aria-label="Yemek ara">
+    <ul class="list res" id="res"></ul>
+    <div class="row gap">
+      <button class="btn ghost" id="newFoodBtn">Yeni yemek ekle</button>
+      <button class="btn ghost" id="exBtn">Spor ekle</button>
+    </div>
+    <form id="newFood" class="box" hidden>
+      <h3>Yeni yemek</h3>
+      <input id="nfN" placeholder="Ad (örn. Falafel)" required>
+      <div class="row gap">
+        <input id="nfU" placeholder="Birim (1 adet)">
+        <input id="nfK" type="number" inputmode="decimal" placeholder="kcal" required>
+        <input id="nfP" type="number" inputmode="decimal" placeholder="Protein g">
+      </div>
+      <button class="btn">Kaydet</button>
+    </form>
+    <form id="exForm" class="box" hidden>
+      <h3>Spor</h3>
+      <select id="exT" aria-label="Spor türü"></select>
+      <div class="row gap">
+        <input id="exM" type="number" inputmode="numeric" placeholder="Dakika">
+        <input id="exK" type="number" inputmode="numeric" placeholder="ya da kcal">
+      </div>
+      <button class="btn">Ekle</button>
+    </form>
+  </section>
+
+  <section id="v-ayar" hidden>
+    <div class="box">
+      <label>Günlük kalori hedefi<input id="sTgt" type="number" inputmode="numeric"></label>
+      <label>Kilo (kg)<input id="sW" type="number" inputmode="decimal" step="0.1"></label>
+      <label class="chk"><input type="checkbox" id="sEx"> Sporla yakılanı hedefe ekle</label>
+    </div>
+    <details class="box">
+      <summary>Hedefi hesapla</summary>
+      <div class="row gap">
+        <select id="cSex" aria-label="Cinsiyet"><option value="m">Erkek</option><option value="f">Kadın</option></select>
+        <input id="cAge" type="number" inputmode="numeric" placeholder="Yaş">
+        <input id="cH" type="number" inputmode="numeric" placeholder="Boy cm">
+      </div>
+      <select id="cAct" aria-label="Hareket"><option value="1.2">Masa başı</option><option value="1.375">Biraz hareketli</option><option value="1.55">Hareketli</option><option value="1.725">Çok hareketli</option></select>
+      <select id="cGoal" aria-label="Hedef"><option value="-500">Kilo ver</option><option value="-250">Yavaş kilo ver</option><option value="0">Koru</option><option value="300">Kilo al</option></select>
+      <button class="btn ghost" id="cGo" type="button">Hesapla ve kullan</button>
+      <p class="note" id="cOut"></p>
+    </details>
+    <div class="box">
+      <h3>Yemeklerim</h3>
+      <ul class="list" id="mine"></ul>
+    </div>
+    <div class="box">
+      <h3>Yedek</h3>
+      <div class="row gap">
+        <button class="btn ghost" id="bak" type="button">Yedek indir</button>
+        <label class="btn ghost file">Yedekten yükle<input type="file" id="imp" accept="application/json,.json" hidden></label>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="sheet" id="sheet" hidden>
+  <p id="live"></p>
+  <ul id="added"></ul>
+  <form id="typeForm" hidden><input id="typeIn" placeholder="Ne yedin?" autocomplete="off"><button class="btn">Ekle</button></form>
+  <div class="row gap" id="sheetBtns"><button class="btn ghost" id="undo">Geri al</button><button class="btn" id="ok">Tamam</button></div>
+</div>
+
+<nav>
+  <button data-v="gun" class="on">Bugün</button>
+  <button data-v="gecmis">Geçmiş</button>
+  <button id="mic" aria-label="Konuş"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+  <button data-v="ekle">Ekle</button>
+  <button data-v="ayar">Ayarlar</button>
+</nav>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
