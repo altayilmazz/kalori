@@ -71,7 +71,7 @@ Waffle|1 adet|300|6|80|
 French toast|1 dilim|150|5|60|yumurtalı ekmek
 # Ekmek ve unlu
 Beyaz ekmek|1 dilim|66|2.2|25|ekmek,somun
-Tam buğday ekmeği|1 dilim|60|2.5|25|tam buğday,kepekli ekmek
+Tam buğday ekmeği|1 dilim|60|2.5|25|tam buğday,kepekli ekmek,tam buz ekmeği,tam buğdaylı ekmek
 Çavdar ekmeği|1 dilim|58|2|25|
 Ekşi maya ekmek|1 dilim|70|2.5|28|ekşi mayalı
 Tost ekmeği|1 dilim|70|2.3|27|

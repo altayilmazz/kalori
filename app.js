@@ -187,42 +187,66 @@ function closeSheet() { $('sheet').hidden = true; clearTimeout(hideT); }
 
 // ---------- ses ----------
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-let rec = null, heard = '';
+let rec = null, heard = '', userStop = false, silenceT = null, maxT = null, startedAt = 0, restarts = 0;
+const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+function stopListening() { userStop = true; clearTimeout(silenceT); clearTimeout(maxT); try { rec && rec.stop(); } catch (e) {} }
 function startListening() {
   clearTimeout(hideT);
   if (!SR) return typeInstead('Bu tarayıcıda ses tanıma yok. Yazabilirsin:');
-  if (rec) { rec.stop(); return; }
-  heard = '';
-  rec = new SR();
-  rec.lang = 'tr-TR';
-  rec.interimResults = true;
-  rec.continuous = false;
-  rec.maxAlternatives = 1;
+  if (rec) { stopListening(); return; } // ikinci basış: bitir ve ekle
+  heard = ''; userStop = false; restarts = 0; startedAt = Date.now();
   $('mic').classList.add('rec');
-  $('live').textContent = 'Dinliyorum…';
+  $('live').textContent = 'Dinliyorum… Bitince mikrofona tekrar bas.';
   $('added').innerHTML = '';
   $('sheetBtns').hidden = true;
   $('typeForm').hidden = true;
   $('sheet').hidden = false;
-  rec.onresult = e => {
-    let fin = '', tmp = '';
-    for (let i = 0; i < e.results.length; i++) (e.results[i].isFinal ? (fin += e.results[i][0].transcript + ' ') : (tmp += e.results[i][0].transcript));
-    heard = (fin + tmp).trim();
-    $('live').textContent = heard || 'Dinliyorum…';
-  };
+  maxT = setTimeout(stopListening, 30000);
+  openRec();
+}
+function openRec() {
+  const r = new SR();
+  rec = r;
+  r.lang = 'tr-TR';
+  r.interimResults = true;
+  r.continuous = true;
+  r.maxAlternatives = 1;
+  const before = heard; // yeniden başlatıldıysa önceki duyulanı koru
   let err = '';
-  rec.onerror = e => { err = e.error; };
-  rec.onend = () => {
+  r.onresult = e => {
+    let txt = '';
+    for (let i = 0; i < e.results.length; i++) txt += e.results[i][0].transcript + ' ';
+    heard = (before + ' ' + txt).replace(/\s+/g, ' ').trim();
+    $('live').textContent = heard;
+    // konuşma bittikten 2,5 sn sonra kendiliğinden bitir
+    clearTimeout(silenceT);
+    silenceT = setTimeout(stopListening, 2500);
+  };
+  r.onerror = e => { err = e.error || 'bilinmiyor'; };
+  r.onend = () => {
+    if (rec !== r) return;
+    // iPhone bazen konuşma başlamadan dinlemeyi kapatıyor: kullanıcı bitirmediyse yeniden aç
+    if (!userStop && !heard && (!err || err === 'no-speech' || err === 'aborted') && Date.now() - startedAt < 15000 && restarts < 5) {
+      restarts++;
+      try { openRec(); return; } catch (e) {}
+    }
+    clearTimeout(silenceT); clearTimeout(maxT);
     $('mic').classList.remove('rec');
     rec = null;
     if (heard) return showResult(addFromText(heard));
-    if (err === 'not-allowed' || err === 'service-not-allowed') return typeInstead('Mikrofon izni yok. Ayarlar > Safari > Mikrofon ve Ayarlar > Siri > Dikte açık olmalı. Şimdilik yazabilirsin:');
-    if (err && err !== 'no-speech' && err !== 'aborted') return typeInstead('Ses tanıma çalışmadı (' + err + '). Yazabilirsin:');
-    $('live').textContent = 'Bir şey duyamadım.';
+    if (err === 'not-allowed' || err === 'service-not-allowed') {
+      return typeInstead(standalone
+        ? 'iPhone, ana ekrandan açılan uygulamada ses tanımaya izin vermedi (kod: ' + err + '). Aynı adresi Safari sekmesinde açıp dene. Şimdilik yazabilirsin:'
+        : 'Mikrofon ya da konuşma tanıma izni yok (kod: ' + err + '). Ayarlar > Safari > Mikrofon: İzin ver, Ayarlar > Genel > Klavye > Dikte: Açık olmalı. Şimdilik yazabilirsin:');
+    }
+    $('live').textContent = 'Bir şey duyamadım' + (err ? ' (kod: ' + err + ')' : ' (kod: sonuç yok)') + (standalone ? '. Safari sekmesinde de dener misin?' : '.');
+    $('added').innerHTML = '';
     $('sheetBtns').hidden = false; $('undo').hidden = true;
-    hideT = setTimeout(closeSheet, 2500);
   };
-  try { rec.start(); } catch (e) { rec = null; $('mic').classList.remove('rec'); typeInstead('Ses tanıma başlatılamadı. Yazabilirsin:'); }
+  try { r.start(); } catch (e) {
+    rec = null; $('mic').classList.remove('rec');
+    typeInstead('Ses tanıma başlatılamadı (' + (e.name || e.message) + '). Yazabilirsin:');
+  }
 }
 function typeInstead(msg) {
   $('live').textContent = msg;
