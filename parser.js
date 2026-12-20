@@ -288,9 +288,12 @@ export function matchFood(words, unitLabel, foods, learned = {}) {
 function rank(q, unitLabel, foods) {
   const un = unitLabel ? norm(unitLabel) : null;
   const res = [];
+  // aynı adlı kayıtlar (ör. pilav: porsiyon / yemek kaşığı) arama adlarını paylaşır
+  const byName = {};
+  for (const f of foods) if (f.a && f.a.length) (byName[f.n] ||= []).push(...f.a);
   for (const f of foods) {
     let s = scoreName(q, f.n);
-    for (const a of f.a || []) s = Math.max(s, scoreName(q, a) - 0.02);
+    for (const a of byName[f.n] || []) s = Math.max(s, scoreName(q, a) - 0.02);
     if (s < 0) continue;
     if (f.mine) s += 0.05;
     if (un) {

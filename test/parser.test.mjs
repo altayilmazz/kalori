@@ -31,6 +31,8 @@ const cases = [
   ['türk kahvesi', [['Türk kahvesi', 1]]],
   ['iki dilim karpuz', [['Karpuz', 2]]],
   ['sezar salata', [['Sezar salata', 1]]],
+  ['3 yemek kaşığı pilav', [['Pirinç pilavı', 3]]],
+  ['2 dilim hindi füme', [['Hindi füme', 2]]],
   ['kaşar peyniri 2 dilim', [['Kaşar peyniri', 2]]],
   ['iki dilim pizza ve bir kutu kola', [['Pizza', 2], ['Kola', 1]]],
   ['200 gram tavuk göğsü', [['Tavuk göğsü (ızgara)', 2]]],

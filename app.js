@@ -187,66 +187,77 @@ function closeSheet() { $('sheet').hidden = true; clearTimeout(hideT); }
 
 // ---------- ses ----------
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-let rec = null, heard = '', userStop = false, silenceT = null, maxT = null, startedAt = 0, restarts = 0;
+// iPhone Safari'nin ses tanıması dengesiz: "sürekli" mod düzgün çalışmıyor, dinleme bitince sinyal gelmeyebiliyor.
+// Bu yüzden kısa dinlemeleri arka arkaya açıyoruz ve bitişe kendimiz karar veriyoruz (sessizlik ya da ikinci basış).
+let rec = null, sess = null;
 const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
-function stopListening() { userStop = true; clearTimeout(silenceT); clearTimeout(maxT); try { rec && rec.stop(); } catch (e) {} }
+const SILENCE_MS = 2000;
 function startListening() {
   clearTimeout(hideT);
   if (!SR) return typeInstead('Bu tarayıcıda ses tanıma yok. Yazabilirsin:');
-  if (rec) { stopListening(); return; } // ikinci basış: bitir ve ekle
-  heard = ''; userStop = false; restarts = 0; startedAt = Date.now();
+  if (sess && !sess.done) { finish(); return; } // ikinci basış: hemen bitir ve ekle
+  sess = { heard: '', base: '', err: '', start: Date.now(), last: 0, done: false, silenceT: null, maxT: null, opens: 0 };
   $('mic').classList.add('rec');
-  $('live').textContent = 'Dinliyorum… Bitince mikrofona tekrar bas.';
+  $('live').textContent = 'Dinliyorum…';
   $('added').innerHTML = '';
   $('sheetBtns').hidden = true;
   $('typeForm').hidden = true;
   $('sheet').hidden = false;
-  maxT = setTimeout(stopListening, 30000);
-  openRec();
+  sess.maxT = setTimeout(finish, 30000);
+  openRec(sess);
 }
-function openRec() {
-  const r = new SR();
+function openRec(S0) {
+  let r;
+  try { r = new SR(); } catch (e) { S0.err = 'baslatilamadi'; return finish(); }
   rec = r;
+  S0.opens++;
   r.lang = 'tr-TR';
   r.interimResults = true;
-  r.continuous = true;
+  r.continuous = false;
   r.maxAlternatives = 1;
-  const before = heard; // yeniden başlatıldıysa önceki duyulanı koru
-  let err = '';
+  S0.base = S0.heard;
   r.onresult = e => {
+    if (S0.done || rec !== r) return;
     let txt = '';
     for (let i = 0; i < e.results.length; i++) txt += e.results[i][0].transcript + ' ';
-    heard = (before + ' ' + txt).replace(/\s+/g, ' ').trim();
-    $('live').textContent = heard;
-    // konuşma bittikten 2,5 sn sonra kendiliğinden bitir
-    clearTimeout(silenceT);
-    silenceT = setTimeout(stopListening, 2500);
+    S0.heard = (S0.base + ' ' + txt).replace(/\s+/g, ' ').trim();
+    S0.last = Date.now();
+    $('live').textContent = S0.heard;
+    clearTimeout(S0.silenceT);
+    S0.silenceT = setTimeout(() => { if (sess === S0) finish(); }, SILENCE_MS);
   };
-  r.onerror = e => { err = e.error || 'bilinmiyor'; };
+  r.onerror = e => { if (rec === r) S0.err = e.error || 'bilinmiyor'; };
   r.onend = () => {
-    if (rec !== r) return;
-    // iPhone bazen konuşma başlamadan dinlemeyi kapatıyor: kullanıcı bitirmediyse yeniden aç
-    if (!userStop && !heard && (!err || err === 'no-speech' || err === 'aborted') && Date.now() - startedAt < 15000 && restarts < 5) {
-      restarts++;
-      try { openRec(); return; } catch (e) {}
+    if (S0.done || rec !== r) return;
+    const elapsed = Date.now() - S0.start;
+    const blocked = S0.err === 'not-allowed' || S0.err === 'service-not-allowed' || S0.err === 'audio-capture';
+    // konuşma sürüyor olabilir ya da henüz başlamadı: yeniden dinle
+    if (!blocked && elapsed < 25000 && S0.opens < 25 && (!S0.heard ? elapsed < 12000 : Date.now() - S0.last < SILENCE_MS)) {
+      setTimeout(() => { if (!S0.done) openRec(S0); }, 150);
+      return;
     }
-    clearTimeout(silenceT); clearTimeout(maxT);
-    $('mic').classList.remove('rec');
-    rec = null;
-    if (heard) return showResult(addFromText(heard));
-    if (err === 'not-allowed' || err === 'service-not-allowed') {
-      return typeInstead(standalone
-        ? 'iPhone, ana ekrandan açılan uygulamada ses tanımaya izin vermedi (kod: ' + err + '). Aynı adresi Safari sekmesinde açıp dene. Şimdilik yazabilirsin:'
-        : 'Mikrofon ya da konuşma tanıma izni yok (kod: ' + err + '). Ayarlar > Safari > Mikrofon: İzin ver, Ayarlar > Genel > Klavye > Dikte: Açık olmalı. Şimdilik yazabilirsin:');
-    }
-    $('live').textContent = 'Bir şey duyamadım' + (err ? ' (kod: ' + err + ')' : ' (kod: sonuç yok)') + (standalone ? '. Safari sekmesinde de dener misin?' : '.');
-    $('added').innerHTML = '';
-    $('sheetBtns').hidden = false; $('undo').hidden = true;
+    finish();
   };
-  try { r.start(); } catch (e) {
-    rec = null; $('mic').classList.remove('rec');
-    typeInstead('Ses tanıma başlatılamadı (' + (e.name || e.message) + '). Yazabilirsin:');
+  try { r.start(); } catch (e) { S0.err = e.name || 'baslatilamadi'; finish(); }
+}
+function finish() {
+  const S0 = sess;
+  if (!S0 || S0.done) return;
+  S0.done = true;
+  clearTimeout(S0.silenceT); clearTimeout(S0.maxT);
+  $('mic').classList.remove('rec');
+  const r = rec; rec = null;
+  try { r && r.abort(); } catch (e) {}
+  if (S0.heard) return showResult(addFromText(S0.heard));
+  const err = S0.err;
+  if (err === 'not-allowed' || err === 'service-not-allowed') {
+    return typeInstead(standalone
+      ? 'iPhone, ana ekran uygulamasında ses tanımaya izin vermedi (kod: ' + err + '). Safari sekmesinde dene. Şimdilik yazabilirsin:'
+      : 'Mikrofon ya da konuşma tanıma izni yok (kod: ' + err + '). Ayarlar > Safari > Mikrofon: İzin ver; Ayarlar > Genel > Klavye > Dikte: Açık. Şimdilik yazabilirsin:');
   }
+  $('live').textContent = 'Bir şey duyamadım (kod: ' + (err || 'sonuç yok') + ', ' + S0.opens + ' deneme).';
+  $('added').innerHTML = '';
+  $('sheetBtns').hidden = false; $('undo').hidden = true;
 }
 function typeInstead(msg) {
   $('live').textContent = msg;
